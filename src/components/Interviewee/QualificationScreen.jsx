@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Card, Button, Space, Alert, Spin, Checkbox } from 'antd';
+import * as faceapi from 'face-api.js';
 import {
   CheckCircleOutlined,
   CameraOutlined,
@@ -12,7 +13,8 @@ const QualificationScreen = ({ candidateName, onProceedToInterview }) => {
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState(null);
   const [personDetected, setPersonDetected] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [modelsLoaded, setModelsLoaded] = useState(false);
   const [manualVerification, setManualVerification] = useState(false);
   const [debugInfo, setDebugInfo] = useState('');
   const videoRef = useRef(null);
@@ -23,122 +25,25 @@ const QualificationScreen = ({ candidateName, onProceedToInterview }) => {
   const detectionCountRef = useRef(0);
   const personDetectedRef = useRef(false);
 
-  // Improved skin tone detection
-  const detectSkinTone = (r, g, b) => {
-    // More lenient skin tone detection
-    const isReddish = r > 60 && g > 40 && b > 20;
-    const isNotTooGreen = r > g;
-    const isNotTooBlue = g > b;
-    const hasContrast = Math.max(r, g, b) - Math.min(r, g, b) > 10;
-
-    return isReddish && isNotTooGreen && isNotTooBlue && hasContrast;
-  };
-
-  // Detect edges in the frame
-  const detectEdges = (frameData, width, height) => {
-    let edgePixels = 0;
-    const stride = width * 4;
-
-    for (let y = 1; y < height - 1; y++) {
-      for (let x = 1; x < width - 1; x++) {
-        const idx = (y * width + x) * 4;
-
-        // Get current pixel luminance
-        const current = frameData[idx] * 0.299 + frameData[idx + 1] * 0.587 + frameData[idx + 2] * 0.114;
-
-        // Get neighboring pixel luminance
-        const right = frameData[idx + 4] * 0.299 + frameData[idx + 5] * 0.587 + frameData[idx + 6] * 0.114;
-        const bottom = frameData[idx + stride] * 0.299 + frameData[idx + stride + 1] * 0.587 + frameData[idx + stride + 2] * 0.114;
-
-        // Calculate edge strength
-        const edgeStrength = Math.abs(current - right) + Math.abs(current - bottom);
-
-        if (edgeStrength > 30) {
-          edgePixels++;
-        }
-      }
+  // Load face-api models
+  const loadModels = async () => {
+    try {
+      const MODEL_URL = '/models';
+      setDebugInfo('Loading models...');
+      await Promise.all([
+        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+      ]);
+      setModelsLoaded(true);
+      setDebugInfo('Models loaded successfully');
+      console.log('Face-api models loaded');
+    } catch (error) {
+      console.error('Error loading models:', error);
+      setCameraError('Failed to load face detection models. Please refresh.');
+    } finally {
+      setLoading(false);
     }
-
-    return edgePixels / ((width - 2) * (height - 2));
-  };
-
-  // Calculate frame difference for motion detection
-  const calculateFrameDifference = (currentFrame, previousFrame) => {
-    let diff = 0;
-    let count = 0;
-
-    for (let i = 0; i < currentFrame.length; i += 4) {
-      const rDiff = Math.abs(currentFrame[i] - previousFrame[i]);
-      const gDiff = Math.abs(currentFrame[i + 1] - previousFrame[i + 1]);
-      const bDiff = Math.abs(currentFrame[i + 2] - previousFrame[i + 2]);
-
-      const pixelDiff = (rDiff + gDiff + bDiff) / 3;
-      if (pixelDiff > 5) {
-        diff += pixelDiff;
-        count++;
-      }
-    }
-
-    return count > 0 ? diff / count : 0;
-  };
-
-  // Main face detection function
-  const detectFacePresence = (frameData, width, height) => {
-    const length = frameData.length;
-    let skinPixels = 0;
-    let brightPixels = 0;
-    let darkPixels = 0;
-    let totalPixels = 0;
-
-    // Analyze frame
-    for (let i = 0; i < length; i += 4) {
-      const r = frameData[i];
-      const g = frameData[i + 1];
-      const b = frameData[i + 2];
-
-      totalPixels++;
-
-      // Calculate luminance
-      const luminance = r * 0.299 + g * 0.587 + b * 0.114;
-
-      // Count bright pixels (face is usually well-lit)
-      if (luminance > 60 && luminance < 220) {
-        brightPixels++;
-      }
-
-      // Count dark pixels (shadows, features)
-      if (luminance < 100) {
-        darkPixels++;
-      }
-
-      // Detect skin tone
-      if (detectSkinTone(r, g, b)) {
-        skinPixels++;
-      }
-    }
-
-    // Calculate ratios
-    const skinRatio = totalPixels > 0 ? skinPixels / totalPixels : 0;
-    const brightRatio = totalPixels > 0 ? brightPixels / totalPixels : 0;
-    const darkRatio = totalPixels > 0 ? darkPixels / totalPixels : 0;
-
-    // Detect edges
-    const edgeRatio = detectEdges(frameData, width, height);
-
-    // Face detection criteria (more lenient)
-    const hasFace = 
-      skinRatio > 0.02 &&      // At least 2% skin tone pixels
-      brightRatio > 0.2 &&     // At least 20% bright pixels
-      darkRatio > 0.1 &&       // At least 10% dark pixels (features)
-      edgeRatio > 0.05;        // At least 5% edge pixels
-
-    return {
-      hasFace,
-      skinRatio: (skinRatio * 100).toFixed(2),
-      brightRatio: (brightRatio * 100).toFixed(2),
-      darkRatio: (darkRatio * 100).toFixed(2),
-      edgeRatio: (edgeRatio * 100).toFixed(2)
-    };
   };
 
   // Stop face detection
@@ -154,70 +59,40 @@ const QualificationScreen = ({ candidateName, onProceedToInterview }) => {
 
   // Start face detection
   const startFaceDetection = useCallback(() => {
-    if (!videoRef.current || !canvasRef.current) return;
+    if (!videoRef.current) return;
 
-    console.log('Starting face detection...');
+    console.log('Starting face detection with face-api.js...');
 
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const video = videoRef.current;
-
-    canvas.width = 320;
-    canvas.height = 240;
-
-    detectionIntervalRef.current = setInterval(() => {
-      if (!video || video.readyState !== 4) return;
+    detectionIntervalRef.current = setInterval(async () => {
+      if (!videoRef.current || videoRef.current.paused || videoRef.current.ended) return;
 
       try {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const currentFrame = imageData.data;
+        const detection = await faceapi.detectSingleFace(
+          videoRef.current,
+          new faceapi.TinyFaceDetectorOptions()
+        ).withFaceLandmarks();
 
-        // Detect face
-        const faceDetection = detectFacePresence(currentFrame, canvas.width, canvas.height);
-
-        // Check for motion if we have a previous frame
-        let hasMotion = false;
-        if (previousFrameRef.current) {
-          const frameDiff = calculateFrameDifference(currentFrame, previousFrameRef.current);
-          hasMotion = frameDiff > 8; // Motion threshold
-        }
-
-        // Store current frame for next comparison
-        previousFrameRef.current = new Uint8ClampedArray(currentFrame);
-
-        // Update debug info
-        setDebugInfo(
-          `Skin: ${faceDetection.skinRatio}% | Bright: ${faceDetection.brightRatio}% | Dark: ${faceDetection.darkRatio}% | Edge: ${faceDetection.edgeRatio}% | Motion: ${hasMotion ? 'Yes' : 'No'}`
-        );
-
-        // Detect person: face detected + motion (or first frame)
-        const personPresent = faceDetection.hasFace && (hasMotion || !previousFrameRef.current);
-
-        if (personPresent) {
+        if (detection) {
           detectionCountRef.current += 1;
-          console.log(`Detection count: ${detectionCountRef.current}`);
+          setDebugInfo(`Face detected! Confidence: ${(detection.detection.score * 100).toFixed(1)}%`);
 
-          // Require 2 consecutive detections to confirm
           if (detectionCountRef.current >= 2 && !personDetectedRef.current) {
-            console.log('✓ Face detected! Enabling button...');
             personDetectedRef.current = true;
             setPersonDetected(true);
           }
         } else {
           detectionCountRef.current = Math.max(0, detectionCountRef.current - 1);
+          setDebugInfo('Searching for face...');
 
           if (personDetectedRef.current && detectionCountRef.current === 0) {
-            console.log('Face no longer detected');
             personDetectedRef.current = false;
             setPersonDetected(false);
           }
         }
-
       } catch (error) {
         console.error('Face detection error:', error);
       }
-    }, 250); // Check every 250ms for faster detection
+    }, 200);
   }, []);
 
   // Stop camera
@@ -319,7 +194,9 @@ const QualificationScreen = ({ candidateName, onProceedToInterview }) => {
   }, [startFaceDetection]);
 
   useEffect(() => {
-    startCamera();
+    loadModels().then(() => {
+      startCamera();
+    });
     return () => {
       stopCamera();
     };
@@ -355,11 +232,14 @@ const QualificationScreen = ({ candidateName, onProceedToInterview }) => {
                 <CameraOutlined className="camera-icon" />
                 <h3>Identity Verification</h3>
               </div>
-              
+
               <div className="camera-container">
                 {loading ? (
-                  <div className="camera-loading">
-                    <Spin size="large" tip="Initializing camera..." />
+                  <div className="camera-loading" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+                    <Spin size="large" />
+                    <span style={{ color: '#1890ff', fontWeight: 'bold' }}>
+                      {modelsLoaded ? 'Initializing camera...' : 'Loading AI models...'}
+                    </span>
                   </div>
                 ) : cameraError ? (
                   <Alert
@@ -413,11 +293,11 @@ const QualificationScreen = ({ candidateName, onProceedToInterview }) => {
 
               {/* Debug Info */}
               {cameraActive && debugInfo && (
-                <div style={{ 
-                  fontSize: '10px', 
-                  color: '#666', 
-                  marginTop: '8px', 
-                  padding: '8px', 
+                <div style={{
+                  fontSize: '10px',
+                  color: '#666',
+                  marginTop: '8px',
+                  padding: '8px',
                   backgroundColor: '#f5f5f5',
                   borderRadius: '4px',
                   fontFamily: 'monospace',
@@ -455,7 +335,7 @@ const QualificationScreen = ({ candidateName, onProceedToInterview }) => {
                   <p className="manual-verification-text" style={{ fontSize: '12px', marginBottom: '8px' }}>
                     If the automatic detection is not working, you can manually verify:
                   </p>
-                  <Checkbox 
+                  <Checkbox
                     checked={manualVerification}
                     onChange={(e) => setManualVerification(e.target.checked)}
                   >
@@ -470,9 +350,9 @@ const QualificationScreen = ({ candidateName, onProceedToInterview }) => {
               <div className="trophy-icon-wrapper">
                 <TrophyOutlined className="trophy-icon" />
               </div>
-              
+
               <h2 className="details-title">Round 2: AI Interview</h2>
-              
+
               <div className="interview-stats">
                 <div className="stat-card">
                   <div className="stat-number">6</div>

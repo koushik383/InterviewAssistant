@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Card, Button, Input, Progress, message, Modal, Spin } from 'antd';
-import { SendOutlined, PauseOutlined, PlayCircleOutlined } from '@ant-design/icons';
+import { SendOutlined, PauseOutlined, PlayCircleOutlined, CameraOutlined } from '@ant-design/icons';
+import * as faceapi from 'face-api.js';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   initializeInterview,
@@ -20,13 +21,89 @@ const InterviewChat = ({ candidateProfile, onInterviewComplete }) => {
   const [answer, setAnswer] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPauseModal, setShowPauseModal] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
   const chatEndRef = useRef(null);
+
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const detectionIntervalRef = useRef(null);
+  const warningCountRef = useRef(0);
+  const lastWarningTimeRef = useRef(0);
+
+  // Initialize camera and face-api
+  const startCamera = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 320, height: 240, facingMode: 'user' },
+        audio: false
+      });
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        streamRef.current = stream;
+        setCameraActive(true);
+      }
+    } catch (error) {
+      console.error('Camera access error during interview:', error);
+      message.error('Camera disconnected. Please ensure your camera is working.');
+    }
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    if (detectionIntervalRef.current) {
+      clearInterval(detectionIntervalRef.current);
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+    }
+    setCameraActive(false);
+  }, []);
+
+  const startFaceTracking = useCallback(() => {
+    if (!videoRef.current) return;
+
+    detectionIntervalRef.current = setInterval(async () => {
+      if (!videoRef.current || videoRef.current.paused || interview.isPaused) return;
+
+      try {
+        const detection = await faceapi.detectSingleFace(
+          videoRef.current,
+          new faceapi.TinyFaceDetectorOptions()
+        );
+
+        const now = Date.now();
+        if (!detection) {
+          warningCountRef.current += 1;
+          // Trigger warning if face is not detected for a few cycles and throttle warnings
+          if (warningCountRef.current > 3 && (now - lastWarningTimeRef.current > 5000)) {
+            message.warning('Please face the camera directly. Face not detected.', 3);
+            lastWarningTimeRef.current = now;
+          }
+        } else {
+          warningCountRef.current = 0; // Reset warning count if face is found
+        }
+      } catch (error) {
+        console.error('Face tracking error:', error);
+      }
+    }, 1000);
+  }, [interview.isPaused]);
+
+  useEffect(() => {
+    if (cameraActive) {
+      startFaceTracking();
+    }
+    return () => {
+      if (detectionIntervalRef.current) clearInterval(detectionIntervalRef.current);
+    };
+  }, [cameraActive, startFaceTracking]);
 
   // Initialize interview on mount
   useEffect(() => {
     const initializeInterviewQuestions = async () => {
       setLoading(true);
       try {
+        // Start camera as soon as interview initializes
+        await startCamera();
+
         // Try to use AI API, fallback to mock questions
         const result = await generateInterviewQuestions(candidateProfile);
         const questions = result.success ? result.questions : getMockQuestions();
@@ -42,10 +119,13 @@ const InterviewChat = ({ candidateProfile, onInterviewComplete }) => {
     if (!interview.isInterviewStarted) {
       initializeInterviewQuestions();
     }
-  }, [candidateProfile, dispatch, interview.isInterviewStarted]);
+
+    return () => stopCamera();
+  }, [candidateProfile, dispatch, interview.isInterviewStarted, startCamera, stopCamera]);
 
   const finalizeInterview = useCallback(async () => {
     try {
+      stopCamera();
       const totalScore = interview.scores.reduce((a, b) => a + b, 0) / interview.scores.length;
       const summaryResult = await generateSummary(candidateProfile, interview.answers, interview.scores);
       const summary = summaryResult.success ? summaryResult.summary : 'Interview completed.';
@@ -58,7 +138,7 @@ const InterviewChat = ({ candidateProfile, onInterviewComplete }) => {
     } catch (error) {
       message.error('Error finalizing interview');
     }
-  }, [candidateProfile, dispatch, interview.answers, interview.scores, onInterviewComplete]);
+  }, [candidateProfile, dispatch, interview.answers, interview.scores, onInterviewComplete, stopCamera]);
 
   const submitAnswerToAI = useCallback(async (userAnswer) => {
     setLoading(true);
@@ -66,11 +146,10 @@ const InterviewChat = ({ candidateProfile, onInterviewComplete }) => {
       const currentQ = interview.questions[interview.currentQuestion];
       const scoreResult = await scoreAnswer(currentQ.question, userAnswer, currentQ.difficulty);
       let score = 0;
-      if (userAnswer && userAnswer.trim().length > 0 && scoreResult.success) {
-        // Clamp to [0, 100]
+      if (userAnswer && userAnswer.trim().length > 0) {
         const raw = Number(scoreResult.score);
         score = Math.max(0, Math.min(100, isNaN(raw) ? 0 : raw));
-      } // else keep 0 for empty/invalid answers
+      }
 
       dispatch(
         submitAnswer({
@@ -85,7 +164,6 @@ const InterviewChat = ({ candidateProfile, onInterviewComplete }) => {
       if (interview.currentQuestion + 1 < interview.questions.length) {
         dispatch(moveToNextQuestion());
       } else {
-        // Interview complete
         await finalizeInterview();
       }
     } catch (error) {
@@ -142,7 +220,7 @@ const InterviewChat = ({ candidateProfile, onInterviewComplete }) => {
   };
 
   if (loading && interview.questions.length === 0) {
-    return <Spin size="large" tip="Initializing interview..." />;
+    return <Spin size="large" tip="Initializing interview and camera..." />;
   }
 
   if (interview.isInterviewCompleted) {
@@ -160,6 +238,18 @@ const InterviewChat = ({ candidateProfile, onInterviewComplete }) => {
             <span>Question {interview.currentQuestion + 1} of {interview.questions.length}</span>
             <Progress percent={progress} status={interview.currentTimer <= 10 ? 'exception' : 'active'} />
           </div>
+
+          <div className="camera-mini-preview">
+            <video
+              ref={videoRef}
+              autoPlay
+              muted
+              playsInline
+              className={cameraActive ? 'active' : ''}
+            />
+            {!cameraActive && <div className="camera-placeholder"><CameraOutlined /></div>}
+          </div>
+
           <div className="timer-section">
             <span className={`timer ${interview.currentTimer <= 10 ? 'warning' : ''}`}>
               {interview.currentTimer}s

@@ -8,6 +8,12 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
   border-radius: 12px;
   border: 1px solid #f0f0f0;
+  transition: all 0.3s ease;
+}
+
+.interview-card:hover {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
+  transform: translateY(-2px);
 }
 
 .interview-header {
@@ -17,6 +23,35 @@
   margin-bottom: 30px;
   padding-bottom: 20px;
   border-bottom: 1px solid #f0f0f0;
+}
+
+.camera-mini-preview {
+  width: 120px;
+  height: 90px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 20px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.camera-mini-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: none;
+}
+
+.camera-mini-preview video.active {
+  display: block;
+}
+
+.camera-placeholder {
+  color: #fff;
+  font-size: 24px;
 }
 
 .progress-section {
@@ -51,9 +86,12 @@
 }
 
 @keyframes pulse {
-  0%, 100% {
+
+  0%,
+  100% {
     opacity: 1;
   }
+
   50% {
     opacity: 0.5;
   }

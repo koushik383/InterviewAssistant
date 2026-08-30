@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Table, Input, Button, Space, Tag, Drawer, Descriptions, Timeline, Progress, Card, Row, Col, Statistic } from 'antd';
-import { SearchOutlined, EyeOutlined, TrophyOutlined, ClockCircleOutlined, CheckCircleOutlined } from '@ant-design/icons';
+import { Table, Input, Button, Space, Tag, Drawer, Descriptions, Timeline, Progress, Card, Row, Col, Statistic, Empty } from 'antd';
+import { SearchOutlined, EyeOutlined, TrophyOutlined, ClockCircleOutlined, CheckCircleOutlined, UserAddOutlined } from '@ant-design/icons';
 import { useSelector } from 'react-redux';
 import './CandidateList.css';
 
@@ -15,6 +15,24 @@ const CandidateList = () => {
   // Debug: Log candidates to console
   console.log('Total candidates in store:', candidates.length);
   console.log('Candidates:', candidates);
+
+  if (candidates.length === 0) {
+    return (
+      <div className="candidate-list-container empty-dashboard-container">
+        <Empty
+          image="https://gw.alipayobjects.com/zos/antfincdn/ZHrcdLPrvN/empty.svg"
+          imageStyle={{ height: 160 }}
+          description={
+            <div className="empty-description">
+              <h2>No Candidates Yet</h2>
+              <p>Your interviewer dashboard is empty. Switch to the Interviewee tab to take the first interview!</p>
+            </div>
+          }
+        >
+        </Empty>
+      </div>
+    );
+  }
 
   // Calculate statistics
   const completedCandidates = candidates.filter((c) => c.status === 'completed');
@@ -91,7 +109,7 @@ const CandidateList = () => {
       dataIndex: 'status',
       key: 'status',
       render: (status) => (
-        <Tag 
+        <Tag
           icon={status === 'completed' ? <CheckCircleOutlined /> : <ClockCircleOutlined />}
           color={getStatusColor(status)}
         >
@@ -180,8 +198,8 @@ const CandidateList = () => {
                 <span>Question {interview.currentQuestion + 1} of {interview.questions.length}</span>
                 <Tag color="processing">Active</Tag>
               </div>
-              <Progress 
-                percent={Math.round(((interview.currentQuestion + 1) / interview.questions.length) * 100)} 
+              <Progress
+                percent={Math.round(((interview.currentQuestion + 1) / interview.questions.length) * 100)}
                 status="active"
                 strokeColor={{
                   from: '#108ee9',
@@ -189,10 +207,10 @@ const CandidateList = () => {
                 }}
               />
               <div style={{ fontSize: 12, color: '#8c8c8c' }}>
-                Time remaining: {interview.currentTimer}s | 
+                Time remaining: {interview.currentTimer}s |
                 Difficulty: <Tag color={
                   interview.questions[interview.currentQuestion]?.difficulty === 'easy' ? 'green' :
-                  interview.questions[interview.currentQuestion]?.difficulty === 'medium' ? 'orange' : 'red'
+                    interview.questions[interview.currentQuestion]?.difficulty === 'medium' ? 'orange' : 'red'
                 }>
                   {interview.questions[interview.currentQuestion]?.difficulty?.toUpperCase()}
                 </Tag>
@@ -290,13 +308,13 @@ const CandidateList = () => {
                 <h3>Interview Questions & Answers</h3>
                 <Timeline
                   items={(selectedCandidate.questions || []).map((q, idx) => ({
-                    color: (selectedCandidate.scores || [])[idx] >= 70 ? 'green' : 
-                            (selectedCandidate.scores || [])[idx] >= 50 ? 'orange' : 'red',
+                    color: (selectedCandidate.scores || [])[idx] >= 70 ? 'green' :
+                      (selectedCandidate.scores || [])[idx] >= 50 ? 'orange' : 'red',
                     children: (
                       <div className="timeline-item">
                         <p>
                           <strong>Q{idx + 1}: {q.question}</strong>
-                          <Tag 
+                          <Tag
                             color={q.difficulty === 'easy' ? 'green' : q.difficulty === 'medium' ? 'orange' : 'red'}
                             style={{ marginLeft: 10 }}
                           >

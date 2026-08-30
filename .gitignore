@@ -1,7 +1,13 @@
 # Dependencies
-/node_modules
+node_modules/
+backend/node_modules/
 /.pnp
 .pnp.js
+
+# Env files
+.env
+backend/.env
+api/.env
 
 # Testing
 /coverage

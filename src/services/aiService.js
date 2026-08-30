@@ -3,8 +3,7 @@
  * Handles AI-powered question generation, answer scoring, and summary generation
  */
 
-const API_KEY = process.env.REACT_APP_ANTHROPIC_API_KEY;
-const API_URL = 'https://api.anthropic.com/v1/messages';
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://localhost:5000';
 
 /**
  * Mock questions for fallback when AI API is not available
@@ -46,8 +45,7 @@ export const getMockQuestions = () => [
  * Generate interview questions using AI
  */
 export const generateInterviewQuestions = async (candidateProfile) => {
-  // If no API key, return mock questions
-  if (!API_KEY) {
+  if (!BACKEND_URL) {
     console.warn('No AI API key configured, using mock questions');
     return {
       success: true,
@@ -56,43 +54,29 @@ export const generateInterviewQuestions = async (candidateProfile) => {
   }
 
   try {
-    const response = await fetch(API_URL, {
+    const response = await fetch(`${BACKEND_URL}/api/generateQuestions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': API_KEY,
-        'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-3-sonnet-20240229',
-        max_tokens: 2000,
         messages: [
           {
+            role: 'system',
+            content: 'You are an expert technical interviewer for Full Stack Developer positions. Generate specific, practical interview questions.'
+          },
+          {
             role: 'user',
-            content: `Generate 6 interview questions for a Full Stack Developer (React/Node.js) position.
+            content: `Candidate Name: ${candidateProfile.name}. Generate 6 interview questions (2 Easy, 2 Medium, 2 Hard). 
+            Easy: Fundamental JS/CSS/HTML (20s). 
+            Medium: React/Node practical logic (60s). 
+            Hard: Architecture/Security/Performance (120s). 
             
-Candidate Profile:
-- Name: ${candidateProfile.name}
-- Email: ${candidateProfile.email}
-
-Requirements:
-- 2 Easy questions (fundamental concepts)
-- 2 Medium questions (practical application)
-- 2 Hard questions (system design, optimization)
-
-Return ONLY a valid JSON array with this exact structure:
-[
-  {
-    "question": "Question text here",
-    "difficulty": "easy",
-    "timeLimit": 20
-  }
-]
-
-Time limits: Easy=20s, Medium=60s, Hard=120s
-Make questions specific, practical, and relevant to full stack development.`,
+            Return ONLY a valid JSON array matching this structure:
+            [{"question": "text", "difficulty": "easy/medium/hard", "timeLimit": 20/60/120}]`
           },
         ],
+        temperature: 0.7,
       }),
     });
 
@@ -101,8 +85,8 @@ Make questions specific, practical, and relevant to full stack development.`,
     }
 
     const data = await response.json();
-    const content = data.content[0].text;
-    
+    const content = data.choices[0].message.content;
+
     // Parse JSON from response
     const jsonMatch = content.match(/\[[\s\S]*\]/);
     if (jsonMatch) {
@@ -113,17 +97,10 @@ Make questions specific, practical, and relevant to full stack development.`,
       };
     }
 
-    // Fallback to mock questions
-    return {
-      success: false,
-      questions: getMockQuestions(),
-    };
+    return { success: false, questions: getMockQuestions() };
   } catch (error) {
     console.error('Error generating questions:', error);
-    return {
-      success: false,
-      questions: getMockQuestions(),
-    };
+    return { success: false, questions: getMockQuestions() };
   }
 };
 
@@ -131,64 +108,46 @@ Make questions specific, practical, and relevant to full stack development.`,
  * Score an answer using AI
  */
 export const scoreAnswer = async (question, answer, difficulty) => {
-  // If no API key, return mock score
-  if (!API_KEY) {
-    return {
-      success: true,
-      score: getMockScore(answer, difficulty),
-    };
+  if (!BACKEND_URL) {
+    return { success: true, score: getMockScore(answer, difficulty) };
   }
 
   try {
-    const response = await fetch(API_URL, {
+    const response = await fetch(`${BACKEND_URL}/api/scoreAnswer`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': API_KEY,
-        'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-3-sonnet-20240229',
-        max_tokens: 500,
         messages: [
           {
+            role: 'system',
+            content: 'You are an objective technical evaluator. Provide a numeric score based on accuracy and depth.'
+          },
+          {
             role: 'user',
-            content: `Score this interview answer on a scale of 0-100.
-
-Question: ${question}
-Difficulty: ${difficulty}
-Answer: ${answer}
-
-Evaluation Criteria:
-- Technical accuracy (40%)
-- Completeness (30%)
-- Clarity of explanation (20%)
-- Practical examples (10%)
-
-Return ONLY a number between 0 and 100. Nothing else.`,
+            content: `Question: ${question}\nDifficulty: ${difficulty}\nAnswer: ${answer}\n\nRate 0-100. Consider technical accuracy, completeness, and clarity. Return ONLY the number.`
           },
         ],
+        temperature: 0.3,
       }),
     });
 
-    if (!response.ok) {
-      throw new Error('AI API request failed');
-    }
+    if (!response.ok) throw new Error('API failed');
 
     const data = await response.json();
-    const scoreText = data.content[0].text.trim();
-    const score = parseInt(scoreText.match(/\d+/)?.[0] || '0');
+    const scoreText = data.choices[0].message.content.trim();
+    // More robust regex to match numbers even if wrapped in text or fractions
+    const scoreMatch = scoreText.match(/(\d+)(?:\/\d+)?/);
+    const score = parseInt(scoreMatch ? scoreMatch[1] : '0');
 
     return {
       success: true,
       score: Math.min(100, Math.max(0, score)),
     };
   } catch (error) {
-    console.error('Error scoring answer:', error);
-    return {
-      success: false,
-      score: getMockScore(answer, difficulty),
-    };
+    console.error('Error scoring:', error);
+    return { success: false, score: getMockScore(answer, difficulty) };
   }
 };
 
@@ -196,53 +155,37 @@ Return ONLY a number between 0 and 100. Nothing else.`,
  * Generate a summary of the interview
  */
 export const generateSummary = async (candidateProfile, answers, scores) => {
-  // If no API key, return mock summary
-  if (!API_KEY) {
-    return {
-      success: true,
-      summary: getMockSummary(scores),
-    };
+  if (!BACKEND_URL) {
+    return { success: true, summary: getMockSummary(scores) };
   }
 
   try {
     const avgScore = scores.reduce((a, b) => a + b, 0) / scores.length;
 
-    const response = await fetch(API_URL, {
+    const response = await fetch(`${BACKEND_URL}/api/generateSummary`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': API_KEY,
-        'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-3-sonnet-20240229',
-        max_tokens: 500,
         messages: [
           {
+            role: 'system',
+            content: 'Generate a professional summary for a technical interview.'
+          },
+          {
             role: 'user',
-            content: `Generate a concise interview summary (2-3 sentences) for this candidate.
-
-Candidate: ${candidateProfile.name}
-Average Score: ${avgScore.toFixed(1)}/100
-Individual Scores: ${scores.join(', ')}
-
-Focus on:
-1. Overall performance level
-2. Key strengths observed
-3. Areas for improvement (if any)
-
-Keep it professional and constructive.`,
+            content: `Candidate: ${candidateProfile.name}\nAvg Score: ${avgScore.toFixed(1)}\nScores: ${scores.join(', ')}\n\nProvide a 2-sentence summary of strengths and areas for growth.`
           },
         ],
+        temperature: 0.5,
       }),
     });
 
-    if (!response.ok) {
-      throw new Error('AI API request failed');
-    }
+    if (!response.ok) throw new Error('API failed');
 
     const data = await response.json();
-    const summary = data.content[0].text.trim();
+    const summary = data.choices[0].message.content.trim();
 
     return {
       success: true,
@@ -250,10 +193,7 @@ Keep it professional and constructive.`,
     };
   } catch (error) {
     console.error('Error generating summary:', error);
-    return {
-      success: false,
-      summary: getMockSummary(scores),
-    };
+    return { success: false, summary: getMockSummary(scores) };
   }
 };
 
